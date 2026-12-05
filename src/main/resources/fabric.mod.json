@@ -1,0 +1,35 @@
+{
+	"schemaVersion": 1,
+	"id": "tiktok_simple_interaction",
+	"version": "${version}",
+	"name": "TikTok Simple Interaction",
+	"description": "Simple TikTok Live interaction mod for Minecraft Fabric.",
+	"authors": [
+		"nawfal"
+	],
+	"contact": {},
+	"license": "CC0-1.0",
+	"icon": "assets/tiktok_simple_interaction/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.tiktoksimpleinteraction.TikTokSimpleInteraction"
+		],
+		"client": [
+			"com.tiktoksimpleinteraction.client.TikTokSimpleInteractionClient"
+		]
+	},
+	"mixins": [
+		"tiktok_simple_interaction.mixins.json",
+		{
+			"config": "tiktok_simple_interaction.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
