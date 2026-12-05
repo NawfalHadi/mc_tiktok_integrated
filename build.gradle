@@ -34,15 +34,27 @@ dependencies {
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
-	// TikTokLiveJava (jwdeveloper / Isaac Kogan ecosystem)
+	// TikTokLiveJava (jwdeveloper / Isaac Kogan ecosystem) + Jar-in-Jar bundle for standalone launcher .jar
 	implementation("com.github.jwdeveloper.TikTok-Live-Java:Client:${project.tiktok_live_version}") {
-		// Avoid conflicting with Minecraft's bundled Gson / SLF4J
 		exclude group: "com.google.code.gson", module: "gson"
 		exclude group: "org.slf4j"
 	}
+	include("com.github.jwdeveloper.TikTok-Live-Java:Client:${project.tiktok_live_version}")
+	include("com.github.jwdeveloper.TikTok-Live-Java:API:${project.tiktok_live_version}")
+	include("com.github.jwdeveloper.DepenDance:DepenDance-Full:0.0.18-Release")
+	include("com.github.jwdeveloper.DepenDance:Injector:0.0.18-Release")
+	include("com.github.jwdeveloper.DepenDance:Decorator:0.0.18-Release")
+	include("com.google.protobuf:protobuf-java:4.26.1")
+	include("org.java-websocket:Java-WebSocket:1.5.5")
 
-	// Pure-Java WebP image decoder for TikTok CDN gift icons (~tplv-obj.webp)
+	// Pure-Java WebP image decoder for TikTok CDN gift icons (~tplv-obj.webp) + Jar-in-Jar bundle
 	implementation "com.twelvemonkeys.imageio:imageio-webp:${project.twelvemonkeys_version}"
+	include("com.twelvemonkeys.imageio:imageio-webp:${project.twelvemonkeys_version}")
+	include("com.twelvemonkeys.imageio:imageio-core:${project.twelvemonkeys_version}")
+	include("com.twelvemonkeys.imageio:imageio-metadata:${project.twelvemonkeys_version}")
+	include("com.twelvemonkeys.common:common-image:${project.twelvemonkeys_version}")
+	include("com.twelvemonkeys.common:common-io:${project.twelvemonkeys_version}")
+	include("com.twelvemonkeys.common:common-lang:${project.twelvemonkeys_version}")
 }
 
 processResources {
