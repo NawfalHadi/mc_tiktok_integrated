@@ -18,33 +18,72 @@ import net.minecraft.world.entity.npc.wanderingtrader.WanderingTrader;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * Manages animated Wandering Trader gift deliveries:
- * 1. Spawns a Wandering Trader near the player holding the gift item.
- * 2. Drops the item toward the player.
- * 3. Launches the Wandering Trader high into the sky.
- * 4. Despawns it in a burst of particles.
+ * Manages animated Wandering Trader gift deliveries with a clean anti-spam queue:
+ * 1. Queues rapid bursts of gifts with gentle spacing so traders never pile on top of the player.
+ * 2. Spawns a Wandering Trader near the player holding the gift item.
+ * 3. Drops the glowing item toward the player.
+ * 4. Launches the Wandering Trader high into the sky and despawns it in particles.
  */
 public final class WanderingGiftManager {
-	private static final int DROP_AT_TICK = 30;      // 1.5s holding item
-	private static final int JUMP_AT_TICK = 42;      // 0.6s after drop, leap up
-	private static final int DESPAWN_AT_TICK = 62;   // 1.0s soaring upward, then poof!
+	private static final int DROP_AT_TICK = 30;            // 1.5s holding item
+	private static final int JUMP_AT_TICK = 42;            // 0.6s after drop, leap up
+	private static final int DESPAWN_AT_TICK = 62;         // 1.0s soaring upward, then poof!
 	private static final double JUMP_VELOCITY_Y = 1.35;
+	private static final int SPAWN_SPACING_TICKS = 18;     // ~0.9s between consecutive traders per player
+	private static final int MAX_CONCURRENT_PER_PLAYER = 2;
 
 	private final List<ActiveGiftDelivery> activeDeliveries = new ArrayList<>();
+	private final Set<UUID> trackedTraderIds = new HashSet<>();
+	private final Queue<QueuedGiftDelivery> pendingQueue = new ArrayDeque<>();
+	private final Map<UUID, Integer> playerSpawnCooldowns = new HashMap<>();
 
+	public boolean isTrackedEntity(UUID entityId) {
+		return entityId != null && trackedTraderIds.contains(entityId);
+	}
+
+	/**
+	 * Queues a Wandering Trader gift delivery for targetPlayer (spawns immediately if
+	 * player isn't on spawn cooldown and below concurrent cap).
+	 */
 	public boolean spawnGiftTrader(
 		ServerPlayer targetPlayer,
 		String senderName,
 		String giftName,
 		ItemStack giftStack
 	) {
-		if (targetPlayer == null || giftStack == null || giftStack.isEmpty()) {
+		if (targetPlayer == null || !targetPlayer.isAlive() || targetPlayer.isDeadOrDying()
+			|| giftStack == null || giftStack.isEmpty()) {
+			return false;
+		}
+		pendingQueue.add(new QueuedGiftDelivery(
+			targetPlayer.getUUID(),
+			senderName,
+			giftName,
+			giftStack.copy()
+		));
+		return true;
+	}
+
+	private boolean spawnNow(
+		ServerPlayer targetPlayer,
+		String senderName,
+		String giftName,
+		ItemStack giftStack
+	) {
+		if (targetPlayer == null || !targetPlayer.isAlive() || targetPlayer.isDeadOrDying()
+			|| giftStack == null || giftStack.isEmpty()) {
 			return false;
 		}
 
@@ -58,6 +97,7 @@ public final class WanderingGiftManager {
 		trader.setPos(spawnPos.x, spawnPos.y, spawnPos.z);
 		trader.lookAt(EntityAnchorArgument.Anchor.EYES, targetPlayer.getEyePosition());
 		trader.setPermanentlyInvulnerable(true);
+		trader.addTag(GiftCelebrationManager.TEMP_NPC_TAG);
 		trader.setDespawnDelay(200);
 		trader.setItemInHand(InteractionHand.MAIN_HAND, giftStack.copy());
 
@@ -68,7 +108,9 @@ public final class WanderingGiftManager {
 		trader.setCustomName(nametag);
 		trader.setCustomNameVisible(true);
 
+		trackedTraderIds.add(trader.getUUID());
 		if (!level.addFreshEntity(trader)) {
+			trackedTraderIds.remove(trader.getUUID());
 			return false;
 		}
 
@@ -92,10 +134,51 @@ public final class WanderingGiftManager {
 			targetPlayer.getUUID(),
 			giftStack.copy()
 		));
+		playerSpawnCooldowns.put(targetPlayer.getUUID(), SPAWN_SPACING_TICKS);
 		return true;
 	}
 
 	public void tick(MinecraftServer server) {
+		// Tick spawn cooldowns
+		if (!playerSpawnCooldowns.isEmpty()) {
+			Iterator<Map.Entry<UUID, Integer>> cdIt = playerSpawnCooldowns.entrySet().iterator();
+			while (cdIt.hasNext()) {
+				Map.Entry<UUID, Integer> entry = cdIt.next();
+				int next = entry.getValue() - 1;
+				if (next <= 0) {
+					cdIt.remove();
+				} else {
+					entry.setValue(next);
+				}
+			}
+		}
+
+		// Drain queued gift deliveries respecting per-player spacing and concurrency cap
+		if (!pendingQueue.isEmpty() && server != null) {
+			int remainingToInspect = pendingQueue.size();
+			for (int i = 0; i < remainingToInspect; i++) {
+				QueuedGiftDelivery queued = pendingQueue.poll();
+				if (queued == null) {
+					break;
+				}
+				ServerPlayer player = server.getPlayerList().getPlayer(queued.targetPlayerId());
+				if (player == null) {
+					continue; // Player disconnected; drop stale queued spawn
+				}
+				if (!player.isAlive() || player.isDeadOrDying()) {
+					pendingQueue.add(queued); // Wait for respawn!
+					continue;
+				}
+				int activeForPlayer = countActiveForPlayer(queued.targetPlayerId());
+				boolean onCooldown = playerSpawnCooldowns.containsKey(queued.targetPlayerId());
+				if (onCooldown || activeForPlayer >= MAX_CONCURRENT_PER_PLAYER) {
+					pendingQueue.add(queued);
+				} else {
+					spawnNow(player, queued.senderName(), queued.giftName(), queued.giftStack());
+				}
+			}
+		}
+
 		if (activeDeliveries.isEmpty()) {
 			return;
 		}
@@ -104,18 +187,40 @@ public final class WanderingGiftManager {
 		while (iterator.hasNext()) {
 			ActiveGiftDelivery delivery = iterator.next();
 			if (delivery.tick(server)) {
+				trackedTraderIds.remove(delivery.trader.getUUID());
 				iterator.remove();
 			}
 		}
 	}
 
+	private int countActiveForPlayer(UUID playerId) {
+		int count = 0;
+		for (ActiveGiftDelivery d : activeDeliveries) {
+			if (d.targetPlayerId.equals(playerId)) {
+				count++;
+			}
+		}
+		return count;
+	}
+
 	public void clear() {
 		for (ActiveGiftDelivery delivery : activeDeliveries) {
-			if (delivery.trader.isAlive()) {
+			if (!delivery.trader.isRemoved()) {
 				delivery.trader.discard();
 			}
 		}
 		activeDeliveries.clear();
+		trackedTraderIds.clear();
+		pendingQueue.clear();
+		playerSpawnCooldowns.clear();
+	}
+
+	private record QueuedGiftDelivery(
+		UUID targetPlayerId,
+		String senderName,
+		String giftName,
+		ItemStack giftStack
+	) {
 	}
 
 	private static Vec3 findSafeSpawnPosAround(ServerLevel level, ServerPlayer player) {
@@ -128,7 +233,6 @@ public final class WanderingGiftManager {
 			lookHorizontal = lookHorizontal.normalize();
 		}
 
-		// Try right in front of the player first, then fan out around them
 		double[] angleOffsetsDeg = {0, 35, -35, 75, -75, 120, -120, 180};
 		double[] distances = {3.0, 2.2, 4.0};
 
@@ -143,7 +247,6 @@ public final class WanderingGiftManager {
 				double candX = playerPos.x + dirX * distance;
 				double candZ = playerPos.z + dirZ * distance;
 
-				// Check y offsets near player's Y level (-1, 0, +1, +2)
 				for (int dy : new int[]{0, 1, -1, 2}) {
 					BlockPos feetPos = BlockPos.containing(candX, playerPos.y + dy, candZ);
 					BlockPos headPos = feetPos.above();
@@ -155,7 +258,6 @@ public final class WanderingGiftManager {
 			}
 		}
 
-		// Fallback: directly at the player's position
 		return playerPos;
 	}
 
@@ -180,9 +282,6 @@ public final class WanderingGiftManager {
 			this.giftStack = giftStack;
 		}
 
-		/**
-		 * @return true when the delivery sequence is finished and should be removed.
-		 */
 		private boolean tick(MinecraftServer server) {
 			if (!trader.isAlive() || trader.isRemoved()) {
 				return true;
@@ -191,7 +290,15 @@ public final class WanderingGiftManager {
 			ticksElapsed++;
 			ServerPlayer target = server.getPlayerList().getPlayer(targetPlayerId);
 
-			// Phase 1: Stand in place and face the player while holding the item
+			if (target == null || !target.isAlive() || target.isDeadOrDying() || target.isRemoved()) {
+				if (!itemDropped) {
+					dropGiftItem(null);
+					itemDropped = true;
+				}
+				despawnTrader();
+				return true;
+			}
+
 			if (!itemDropped) {
 				trader.getNavigation().stop();
 				trader.stopUsingItem();
@@ -199,7 +306,7 @@ public final class WanderingGiftManager {
 					trader.setItemInHand(InteractionHand.MAIN_HAND, giftStack.copy());
 				}
 				trader.setDeltaMovement(0.0, trader.getDeltaMovement().y, 0.0);
-				if (target != null && target.level() == level) {
+				if (target.level() == level) {
 					trader.lookAt(EntityAnchorArgument.Anchor.EYES, target.getEyePosition());
 				}
 				if (ticksElapsed >= DROP_AT_TICK) {
@@ -209,10 +316,9 @@ public final class WanderingGiftManager {
 				return false;
 			}
 
-			// Phase 2: Short beat after dropping the item, then leap high into the air
 			if (!jumped) {
 				trader.getNavigation().stop();
-				if (target != null && target.level() == level) {
+				if (target.level() == level) {
 					trader.lookAt(EntityAnchorArgument.Anchor.EYES, target.getEyePosition());
 				}
 				if (ticksElapsed >= JUMP_AT_TICK) {
@@ -222,7 +328,6 @@ public final class WanderingGiftManager {
 				return false;
 			}
 
-			// Phase 3: Trail particles while soaring upward, then despawn at apex
 			level.sendParticles(
 				ParticleTypes.CLOUD,
 				trader.getX(), trader.getY(), trader.getZ(),

@@ -57,6 +57,7 @@ public abstract class ItemEntityPickupMixin {
 
 		GiftVaultEntry entry = TikTokSimpleInteraction.getGiftVaultManager().recordCollectedGift(
 			server,
+			serverPlayer,
 			data.giftId(),
 			data.giftName(),
 			data.senderName(),
