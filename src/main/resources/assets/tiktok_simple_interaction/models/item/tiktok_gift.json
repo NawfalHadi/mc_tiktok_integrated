@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "tiktok_simple_interaction:item/tiktok_gift"
+  }
+}
