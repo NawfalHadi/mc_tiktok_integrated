@@ -2,7 +2,9 @@
 	"required": true,
 	"package": "com.tiktoksimpleinteraction.mixin",
 	"compatibilityLevel": "JAVA_25",
-	"mixins": [],
+	"mixins": [
+		"ClientboundPlayerInfoUpdatePacketAccessor"
+	],
 	"injectors": {
 		"defaultRequire": 1
 	},
