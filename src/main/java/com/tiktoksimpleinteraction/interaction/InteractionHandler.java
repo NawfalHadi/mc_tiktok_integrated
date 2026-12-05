@@ -1,8 +1,10 @@
 package com.tiktoksimpleinteraction.interaction;
 
 import com.tiktoksimpleinteraction.chat.TikTokChatRelay;
-import com.tiktoksimpleinteraction.gift.GiftItemMapper;
+import com.tiktoksimpleinteraction.gift.GiftLocalStorage;
 import com.tiktoksimpleinteraction.gift.WanderingGiftManager;
+import com.tiktoksimpleinteraction.item.TikTokGiftItem;
+import com.tiktoksimpleinteraction.vault.GiftVaultManager;
 import com.tiktoksimpleinteraction.viewer.ViewerData;
 import com.tiktoksimpleinteraction.viewer.ViewerTabManager;
 import net.minecraft.ChatFormatting;
@@ -26,10 +28,16 @@ public final class InteractionHandler {
 
 	private final ViewerTabManager viewerTabManager;
 	private final WanderingGiftManager wanderingGiftManager;
+	private final GiftVaultManager giftVaultManager;
 
-	public InteractionHandler(ViewerTabManager viewerTabManager, WanderingGiftManager wanderingGiftManager) {
+	public InteractionHandler(
+		ViewerTabManager viewerTabManager,
+		WanderingGiftManager wanderingGiftManager,
+		GiftVaultManager giftVaultManager
+	) {
 		this.viewerTabManager = viewerTabManager;
 		this.wanderingGiftManager = wanderingGiftManager;
+		this.giftVaultManager = giftVaultManager;
 	}
 
 	public ViewerTabManager getViewerTabManager() {
@@ -38,6 +46,10 @@ public final class InteractionHandler {
 
 	public WanderingGiftManager getWanderingGiftManager() {
 		return wanderingGiftManager;
+	}
+
+	public GiftVaultManager getGiftVaultManager() {
+		return giftVaultManager;
 	}
 
 	/**
@@ -77,17 +89,22 @@ public final class InteractionHandler {
 	}
 
 	/**
-	 * Feature 3: Handle a TikTok gift by awarding viewer points, announcing in chat,
-	 * and spawning a Wandering Trader holding the gift item that drops it, jumps high up, and despawns.
+	 * Feature 3 + Custom Gift Item & Vault:
+	 * 1. Caches the gift image locally by giftId (reuses local storage if already cached).
+	 * 2. Awards viewer points in Tab.
+	 * 3. Spawns a Wandering Trader holding the custom "@username gifts" item -> drops it -> jumps high -> despawns.
+	 * 4. When picked up, ItemEntityPickupMixin routes coins into the Coin Jar and piles the gift into the 4x4 Vault panel.
 	 */
 	public void handleGift(
 		MinecraftServer server,
 		@Nullable ServerPlayer explicitTarget,
 		String uniqueId,
 		String displayName,
+		String rawGiftId,
 		String giftName,
 		int count,
-		int diamondCost,
+		int coinValueEach,
+		@Nullable String imageUrl,
 		@Nullable ItemStack overrideItem
 	) {
 		if (server == null) {
@@ -95,29 +112,34 @@ public final class InteractionHandler {
 		}
 
 		int safeCount = Math.max(1, count);
-		int earnedPoints = Math.max(GIFT_BASE_POINTS, diamondCost * GIFT_BASE_POINTS) * safeCount;
+		int safeCoins = Math.max(1, coinValueEach);
+		String safeGiftId = GiftLocalStorage.sanitizeGiftId(rawGiftId, giftName);
+		int earnedPoints = Math.max(GIFT_BASE_POINTS, safeCoins * GIFT_BASE_POINTS) * safeCount;
 		ViewerData viewer = viewerTabManager.registerOrAddPoints(server, uniqueId, displayName, earnedPoints);
+
+		// Cache gift image in local storage by giftId (no-op if already cached!)
+		GiftLocalStorage.ensureCachedAsync(safeGiftId, giftName, safeCoins, imageUrl);
 
 		ItemStack giftStack = (overrideItem != null && !overrideItem.isEmpty())
 			? overrideItem.copy()
-			: GiftItemMapper.resolveItemForGift(giftName, safeCount);
+			: TikTokGiftItem.createStack(safeGiftId, giftName, viewer.getUniqueId(), safeCount, safeCoins, imageUrl);
 
 		Component announcement = Component.empty()
 			.append(Component.literal("[TT Gift] ").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD))
-			.append(Component.literal(viewer.getDisplayName()).withStyle(ChatFormatting.AQUA))
+			.append(Component.literal("@" + viewer.getUniqueId()).withStyle(ChatFormatting.AQUA))
 			.append(Component.literal(" sent ").withStyle(ChatFormatting.WHITE))
 			.append(Component.literal(safeCount + "x " + giftName).withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD))
-			.append(Component.literal(" (+" + earnedPoints + " pts)").withStyle(ChatFormatting.YELLOW));
+			.append(Component.literal(" (+" + (safeCoins * safeCount) + " coins)").withStyle(ChatFormatting.GOLD));
 		server.getPlayerList().broadcastSystemMessage(announcement, false);
 
 		if (explicitTarget != null) {
-			wanderingGiftManager.spawnGiftTrader(explicitTarget, viewer.getDisplayName(), giftName, giftStack);
+			wanderingGiftManager.spawnGiftTrader(explicitTarget, "@" + viewer.getUniqueId(), giftName, giftStack);
 			return;
 		}
 
 		List<ServerPlayer> players = server.getPlayerList().getPlayers();
 		for (ServerPlayer player : players) {
-			wanderingGiftManager.spawnGiftTrader(player, viewer.getDisplayName(), giftName, giftStack);
+			wanderingGiftManager.spawnGiftTrader(player, "@" + viewer.getUniqueId(), giftName, giftStack);
 		}
 	}
 }

@@ -265,6 +265,12 @@ public final class WanderingGiftManager {
 
 			ItemEntity itemEntity = new ItemEntity(level, startX, startY, startZ, giftStack.copy(), vx, vy, vz);
 			itemEntity.setPickUpDelay(10);
+			itemEntity.setGlowingTag(true);
+			if (giftStack.getHoverName() != null) {
+				String suffix = giftStack.getCount() > 1 ? " x" + giftStack.getCount() : "";
+				itemEntity.setCustomName(giftStack.getHoverName().copy().append(suffix));
+				itemEntity.setCustomNameVisible(true);
+			}
 			level.addFreshEntity(itemEntity);
 
 			level.playSound(

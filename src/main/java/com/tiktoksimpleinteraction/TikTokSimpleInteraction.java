@@ -1,14 +1,19 @@
 package com.tiktoksimpleinteraction;
 
 import com.tiktoksimpleinteraction.command.TikTokCommands;
+import com.tiktoksimpleinteraction.gift.GiftLocalStorage;
 import com.tiktoksimpleinteraction.gift.WanderingGiftManager;
 import com.tiktoksimpleinteraction.interaction.InteractionHandler;
+import com.tiktoksimpleinteraction.item.ModItems;
+import com.tiktoksimpleinteraction.network.VaultSyncPayload;
 import com.tiktoksimpleinteraction.tiktok.TikTokService;
+import com.tiktoksimpleinteraction.vault.GiftVaultManager;
 import com.tiktoksimpleinteraction.viewer.ViewerTabManager;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.resources.Identifier;
 import org.slf4j.Logger;
@@ -20,14 +25,20 @@ public class TikTokSimpleInteraction implements ModInitializer {
 
 	private static ViewerTabManager viewerTabManager;
 	private static WanderingGiftManager wanderingGiftManager;
+	private static GiftVaultManager giftVaultManager;
 	private static InteractionHandler interactionHandler;
 	private static TikTokService tikTokService;
 
 	@Override
 	public void onInitialize() {
+		GiftLocalStorage.init();
+		ModItems.initialize();
+		PayloadTypeRegistry.clientboundPlay().register(VaultSyncPayload.TYPE, VaultSyncPayload.STREAM_CODEC);
+
 		viewerTabManager = new ViewerTabManager();
 		wanderingGiftManager = new WanderingGiftManager();
-		interactionHandler = new InteractionHandler(viewerTabManager, wanderingGiftManager);
+		giftVaultManager = new GiftVaultManager();
+		interactionHandler = new InteractionHandler(viewerTabManager, wanderingGiftManager, giftVaultManager);
 		tikTokService = new TikTokService(interactionHandler);
 
 		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
@@ -38,9 +49,10 @@ public class TikTokSimpleInteraction implements ModInitializer {
 			wanderingGiftManager.tick(server)
 		);
 
-		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
-			viewerTabManager.syncToPlayer(handler.getPlayer())
-		);
+		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+			viewerTabManager.syncToPlayer(handler.getPlayer());
+			giftVaultManager.syncToPlayer(handler.getPlayer());
+		});
 
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
 			tikTokService.disconnect(server);
@@ -53,6 +65,10 @@ public class TikTokSimpleInteraction implements ModInitializer {
 
 	public static InteractionHandler getInteractionHandler() {
 		return interactionHandler;
+	}
+
+	public static GiftVaultManager getGiftVaultManager() {
+		return giftVaultManager;
 	}
 
 	public static TikTokService getTikTokService() {

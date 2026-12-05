@@ -135,17 +135,23 @@ public final class TikTokService {
 				.onGift((liveClient, event) -> {
 					String uniqueId = event.getUser().getName();
 					String displayName = event.getUser().getProfileName();
+					String giftId = String.valueOf(event.getGift().getId());
 					String giftName = event.getGift().getName();
 					int combo = Math.max(1, event.getCombo());
 					int diamondCost = Math.max(1, event.getGift().getDiamondCost());
+					String imageUrl = (event.getGift().getPicture() != null && event.getGift().getPicture().getLink() != null)
+						? event.getGift().getPicture().getLink()
+						: "";
 					server.execute(() -> interactionHandler.handleGift(
 						server,
 						null,
 						uniqueId,
 						displayName,
+						giftId,
 						giftName,
 						combo,
 						diamondCost,
+						imageUrl,
 						null
 					));
 				});
