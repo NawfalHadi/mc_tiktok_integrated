@@ -3,7 +3,8 @@
 	"package": "com.tiktoksimpleinteraction.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
-		"ClientboundPlayerInfoUpdatePacketAccessor"
+		"ClientboundPlayerInfoUpdatePacketAccessor",
+		"ItemEntityPickupMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
