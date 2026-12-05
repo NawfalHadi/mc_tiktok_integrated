@@ -1,9 +1,15 @@
 package com.tiktoksimpleinteraction.viewer;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.reflect.TypeToken;
 import com.mojang.authlib.GameProfile;
+import com.tiktoksimpleinteraction.TikTokSimpleInteraction;
+import com.tiktoksimpleinteraction.gift.GiftLocalStorage;
 import com.tiktoksimpleinteraction.mixin.ClientboundPlayerInfoUpdatePacketAccessor;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundTabListPacket;
@@ -11,6 +17,10 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
 
+import java.lang.reflect.Type;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -23,90 +33,143 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Tracks active TikTok Live viewers (with rank and points) and syncs them into
- * the Minecraft Tab list using fake player info entries + a custom Tab header/footer.
+ * Tracks active TikTok Live viewers (with rank, role badge, and points),
+ * persists them to config/tiktok_simple_interaction/viewers.json,
+ * and syncs them into the Minecraft TAB list + header/footer.
  */
 public final class ViewerTabManager {
 	private static final int MAX_TAB_VIEWERS = 60;
+	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+	private static final Type VIEWER_LIST_TYPE = new TypeToken<List<PersistedViewer>>() {}.getType();
 
 	private static final Comparator<ViewerData> RANK_COMPARATOR = Comparator
 		.comparingInt(ViewerData::getPoints).reversed()
 		.thenComparing(ViewerData::getDisplayName, String.CASE_INSENSITIVE_ORDER)
 		.thenComparing(ViewerData::getUniqueId);
 
+	private final Path saveFile;
 	private final Map<String, ViewerData> viewers = new LinkedHashMap<>();
 	private final Set<UUID> currentlyShownInTab = new HashSet<>();
 
 	private String connectedStreamer = null;
 	private boolean liveConnected = false;
 	private int liveViewerCount = 0;
+	private int liveLikesCount = 0;
+
+	public ViewerTabManager() {
+		GiftLocalStorage.init();
+		this.saveFile = GiftLocalStorage.getRootDir().resolve("viewers.json");
+		load();
+	}
 
 	public ViewerData registerOrAddPoints(MinecraftServer server, String uniqueId, String displayName, int deltaPoints) {
+		return registerOrAddPoints(server, uniqueId, displayName, deltaPoints, ViewerRole.NONE);
+	}
+
+	public synchronized ViewerData registerOrAddPoints(
+		MinecraftServer server,
+		String uniqueId,
+		String displayName,
+		int deltaPoints,
+		ViewerRole role
+	) {
 		String key = ViewerData.normalizeKey(uniqueId);
 		ViewerData data = viewers.get(key);
 		if (data == null) {
-			data = new ViewerData(key, displayName, Math.max(0, deltaPoints));
+			data = new ViewerData(key, displayName, Math.max(0, deltaPoints), role);
 			viewers.put(key, data);
 		} else {
 			data.setDisplayName(displayName);
+			data.mergeRole(role);
 			if (deltaPoints != 0) {
 				data.addPoints(deltaPoints);
 			} else {
 				data.touch();
 			}
 		}
+		save();
 		syncAll(server);
 		return data;
 	}
 
-	public boolean removeViewer(MinecraftServer server, String uniqueId) {
+	public synchronized ViewerData setViewerRole(MinecraftServer server, String uniqueId, String displayName, ViewerRole role) {
+		String key = ViewerData.normalizeKey(uniqueId);
+		ViewerData data = viewers.get(key);
+		if (data == null) {
+			data = new ViewerData(key, displayName, 0, role);
+			viewers.put(key, data);
+		} else {
+			data.setDisplayName(displayName);
+			data.setRole(role);
+			data.touch();
+		}
+		save();
+		syncAll(server);
+		return data;
+	}
+
+	public synchronized boolean removeViewer(MinecraftServer server, String uniqueId) {
 		String key = ViewerData.normalizeKey(uniqueId);
 		ViewerData removed = viewers.remove(key);
 		if (removed != null) {
+			save();
 			syncAll(server);
 			return true;
 		}
 		return false;
 	}
 
-	public void clearViewers(MinecraftServer server) {
+	public synchronized void clearViewers(MinecraftServer server) {
 		viewers.clear();
 		liveViewerCount = 0;
+		liveLikesCount = 0;
+		save();
 		syncAll(server);
 	}
 
-	public void setStreamState(MinecraftServer server, String streamerUsername, boolean connected) {
+	public synchronized void setStreamState(MinecraftServer server, String streamerUsername, boolean connected) {
 		this.connectedStreamer = streamerUsername;
 		this.liveConnected = connected;
 		if (!connected) {
 			this.liveViewerCount = 0;
+			this.liveLikesCount = 0;
 		}
 		syncAll(server);
 	}
 
-	public void setLiveViewerCount(MinecraftServer server, int count) {
-		int sanitized = Math.max(0, count);
-		if (this.liveViewerCount != sanitized) {
-			this.liveViewerCount = sanitized;
+	public synchronized void setLiveRoomStats(MinecraftServer server, int viewerCount, int likesCount) {
+		int sanitizedViewers = Math.max(0, viewerCount);
+		int sanitizedLikes = Math.max(0, likesCount);
+		if (this.liveViewerCount != sanitizedViewers || this.liveLikesCount != sanitizedLikes) {
+			this.liveViewerCount = sanitizedViewers;
+			this.liveLikesCount = sanitizedLikes;
 			syncHeaderFooter(server);
 		}
 	}
 
-	public int getLiveViewerCount() {
+	public synchronized void setLiveViewerCount(MinecraftServer server, int count) {
+		setLiveRoomStats(server, count, this.liveLikesCount);
+	}
+
+	public synchronized int getLiveViewerCount() {
 		return liveViewerCount;
 	}
 
-	public int getTrackedViewerCount() {
+	public synchronized int getLiveLikesCount() {
+		return liveLikesCount;
+	}
+
+	public synchronized int getTrackedViewerCount() {
 		return viewers.size();
 	}
 
-	public List<ViewerData> getRankedViewers() {
+	public synchronized List<ViewerData> getRankedViewers() {
 		List<ViewerData> sorted = new ArrayList<>(viewers.values());
 		sorted.sort(RANK_COMPARATOR);
 		return sorted;
 	}
 
-	public int getRankOf(String uniqueId) {
+	public synchronized int getRankOf(String uniqueId) {
 		String key = ViewerData.normalizeKey(uniqueId);
 		List<ViewerData> ranked = getRankedViewers();
 		for (int i = 0; i < ranked.size(); i++) {
@@ -117,26 +180,25 @@ public final class ViewerTabManager {
 		return -1;
 	}
 
-	public ViewerData getViewer(String uniqueId) {
+	public synchronized ViewerData getViewer(String uniqueId) {
 		return viewers.get(ViewerData.normalizeKey(uniqueId));
 	}
 
-	/**
-	 * Sends full viewer list + header/footer to a single newly joined player.
-	 */
-	public void syncToPlayer(ServerPlayer player) {
+	public synchronized void syncToPlayer(ServerPlayer player) {
 		List<ViewerData> ranked = getRankedViewers();
-		List<ClientboundPlayerInfoUpdatePacket.Entry> entries = buildTabEntries(ranked);
+		int limit = Math.min(ranked.size(), MAX_TAB_VIEWERS);
+		List<ViewerData> visible = ranked.subList(0, limit);
+		List<ClientboundPlayerInfoUpdatePacket.Entry> entries = buildTabEntries(visible);
+		for (ViewerData viewer : visible) {
+			currentlyShownInTab.add(viewer.getTabProfileId());
+		}
 		if (!entries.isEmpty()) {
 			player.connection.send(createUpdatePacket(entries));
 		}
 		player.connection.send(createTabHeaderFooterPacket());
 	}
 
-	/**
-	 * Recomputes rankings and broadcasts Tab list additions, updates, removals, and header/footer.
-	 */
-	public void syncAll(MinecraftServer server) {
+	public synchronized void syncAll(MinecraftServer server) {
 		if (server == null) {
 			return;
 		}
@@ -154,7 +216,6 @@ public final class ViewerTabManager {
 			nextIds.add(viewer.getTabProfileId());
 		}
 
-		// Remove entries that are no longer in the top visible list
 		List<UUID> toRemove = new ArrayList<>();
 		for (UUID oldId : currentlyShownInTab) {
 			if (!nextIds.contains(oldId)) {
@@ -183,7 +244,7 @@ public final class ViewerTabManager {
 		syncHeaderFooter(server);
 	}
 
-	public void syncHeaderFooter(MinecraftServer server) {
+	public synchronized void syncHeaderFooter(MinecraftServer server) {
 		if (server == null) {
 			return;
 		}
@@ -193,12 +254,16 @@ public final class ViewerTabManager {
 		}
 	}
 
-	public void reset() {
-		viewers.clear();
+	/**
+	 * Clears transient session state on server stop while keeping persisted viewers.json intact.
+	 */
+	public synchronized void onServerStopping() {
+		save();
 		currentlyShownInTab.clear();
 		connectedStreamer = null;
 		liveConnected = false;
 		liveViewerCount = 0;
+		liveLikesCount = 0;
 	}
 
 	private List<ClientboundPlayerInfoUpdatePacket.Entry> buildTabEntries(List<ViewerData> visibleRanked) {
@@ -208,8 +273,6 @@ public final class ViewerTabManager {
 			ViewerData viewer = visibleRanked.get(i);
 			GameProfile profile = new GameProfile(viewer.getTabProfileId(), viewer.getProfileName());
 			Component displayName = formatViewerTabEntry(rank, viewer);
-			// Higher listOrder sorts first in PlayerTabOverlay. Real players default to 0,
-			// so using -rank places real players at the top followed by #1, #2, #3, ...
 			int listOrder = -rank;
 			entries.add(new ClientboundPlayerInfoUpdatePacket.Entry(
 				viewer.getTabProfileId(),
@@ -234,10 +297,14 @@ public final class ViewerTabManager {
 			default -> ChatFormatting.GRAY;
 		};
 
-		return Component.empty()
-			.append(Component.literal("[#" + rank + "] ").withStyle(rankColor, ChatFormatting.BOLD))
-			.append(Component.literal(viewer.getDisplayName()).withStyle(ChatFormatting.WHITE))
+		MutableComponent line = Component.empty()
+			.append(Component.literal("[#" + rank + "] ").withStyle(rankColor, ChatFormatting.BOLD));
+		if (viewer.getRole().hasBadge()) {
+			line.append(viewer.getRole().toBadgeComponent());
+		}
+		line.append(Component.literal(viewer.getDisplayName()).withStyle(ChatFormatting.WHITE))
 			.append(Component.literal(" (" + viewer.getPoints() + " pts)").withStyle(ChatFormatting.YELLOW));
+		return line;
 	}
 
 	private static ClientboundPlayerInfoUpdatePacket createUpdatePacket(List<ClientboundPlayerInfoUpdatePacket.Entry> entries) {
@@ -272,13 +339,57 @@ public final class ViewerTabManager {
 		}
 
 		int displayedLiveCount = Math.max(liveViewerCount, viewers.size());
-		Component footer = Component.empty()
+		MutableComponent footer = Component.empty()
 			.append(Component.literal("Stream Viewers: ").withStyle(ChatFormatting.GRAY))
 			.append(Component.literal(String.valueOf(displayedLiveCount)).withStyle(ChatFormatting.WHITE, ChatFormatting.BOLD))
 			.append(Component.literal("  |  ").withStyle(ChatFormatting.DARK_GRAY))
 			.append(Component.literal("Tracked: ").withStyle(ChatFormatting.GRAY))
 			.append(Component.literal(String.valueOf(viewers.size())).withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
 
+		if (liveLikesCount > 0) {
+			footer.append(Component.literal("  |  ").withStyle(ChatFormatting.DARK_GRAY))
+				.append(Component.literal("Likes: ").withStyle(ChatFormatting.GRAY))
+				.append(Component.literal(String.valueOf(liveLikesCount)).withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD));
+		}
+
 		return new ClientboundTabListPacket(header, footer);
+	}
+
+	private void load() {
+		if (!Files.isRegularFile(saveFile)) {
+			return;
+		}
+		try {
+			String json = Files.readString(saveFile, StandardCharsets.UTF_8);
+			List<PersistedViewer> loaded = GSON.fromJson(json, VIEWER_LIST_TYPE);
+			if (loaded != null) {
+				viewers.clear();
+				for (PersistedViewer pv : loaded) {
+					if (pv != null && pv.uniqueId != null && !pv.uniqueId.isBlank()) {
+						ViewerRole role = ViewerRole.fromString(pv.role);
+						ViewerData data = new ViewerData(pv.uniqueId, pv.displayName, pv.points, role);
+						viewers.put(data.getUniqueId(), data);
+					}
+				}
+			}
+		} catch (Exception e) {
+			TikTokSimpleInteraction.LOGGER.warn("Failed to load viewers.json from {}", saveFile, e);
+		}
+	}
+
+	private void save() {
+		try {
+			Files.createDirectories(saveFile.getParent());
+			List<PersistedViewer> list = new ArrayList<>(viewers.size());
+			for (ViewerData v : viewers.values()) {
+				list.add(new PersistedViewer(v.getUniqueId(), v.getDisplayName(), v.getPoints(), v.getRole().name()));
+			}
+			Files.writeString(saveFile, GSON.toJson(list), StandardCharsets.UTF_8);
+		} catch (Exception e) {
+			TikTokSimpleInteraction.LOGGER.warn("Failed to save viewers.json to {}", saveFile, e);
+		}
+	}
+
+	private record PersistedViewer(String uniqueId, String displayName, int points, String role) {
 	}
 }

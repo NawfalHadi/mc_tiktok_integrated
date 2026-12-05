@@ -9,16 +9,22 @@ public final class ViewerData {
 	private final UUID tabProfileId;
 	private final String profileName;
 	private String displayName;
+	private ViewerRole role;
 	private int points;
 	private long lastSeenEpochMs;
 
-	public ViewerData(String uniqueId, String displayName, int initialPoints) {
+	public ViewerData(String uniqueId, String displayName, int initialPoints, ViewerRole role) {
 		this.uniqueId = normalizeKey(uniqueId);
 		this.displayName = (displayName == null || displayName.isBlank()) ? uniqueId : displayName;
 		this.tabProfileId = UUID.nameUUIDFromBytes(("tiktok_viewer:" + this.uniqueId).getBytes(StandardCharsets.UTF_8));
 		this.profileName = buildProfileName(this.uniqueId);
+		this.role = role == null ? ViewerRole.NONE : role;
 		this.points = Math.max(0, initialPoints);
 		this.lastSeenEpochMs = System.currentTimeMillis();
+	}
+
+	public ViewerData(String uniqueId, String displayName, int initialPoints) {
+		this(uniqueId, displayName, initialPoints, ViewerRole.NONE);
 	}
 
 	public static String normalizeKey(String rawUsername) {
@@ -33,7 +39,6 @@ public final class ViewerData {
 	}
 
 	private static String buildProfileName(String key) {
-		// Minecraft GameProfile names must be <= 16 chars
 		String sanitized = key.replaceAll("[^a-zA-Z0-9_]", "");
 		if (sanitized.isEmpty()) {
 			sanitized = "viewer";
@@ -62,6 +67,20 @@ public final class ViewerData {
 		if (displayName != null && !displayName.isBlank()) {
 			this.displayName = displayName;
 		}
+	}
+
+	public ViewerRole getRole() {
+		return role == null ? ViewerRole.NONE : role;
+	}
+
+	public void mergeRole(ViewerRole incoming) {
+		if (incoming != null && incoming.getPriority() > getRole().getPriority()) {
+			this.role = incoming;
+		}
+	}
+
+	public void setRole(ViewerRole role) {
+		this.role = role == null ? ViewerRole.NONE : role;
 	}
 
 	public int getPoints() {
