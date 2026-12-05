@@ -40,6 +40,9 @@ dependencies {
 		exclude group: "com.google.code.gson", module: "gson"
 		exclude group: "org.slf4j"
 	}
+
+	// Pure-Java WebP image decoder for TikTok CDN gift icons (~tplv-obj.webp)
+	implementation "com.twelvemonkeys.imageio:imageio-webp:${project.twelvemonkeys_version}"
 }
 
 processResources {
