@@ -12,8 +12,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Prevents clicking inside the right-hand TikTok Gift Vault panel from being treated as
- * an outside-inventory click (which would drop held items), and handles panel page buttons.
+ * Keeps clicks inside the right-hand TikTok Gift Vault panel from dropping items,
+ * and forwards mouse wheel scrolling + scrollbar click/drag/release events.
  */
 @Mixin(AbstractContainerScreen.class)
 public abstract class AbstractContainerScreenMixin {
@@ -44,6 +44,33 @@ public abstract class AbstractContainerScreenMixin {
 		}
 		if (GiftVaultPanelRenderer.handleMouseClick(event.x(), event.y(), event.button(), this.leftPos, this.topPos, this.imageWidth)) {
 			cir.setReturnValue(true);
+		}
+	}
+
+	@Inject(method = "mouseScrolled", at = @At("HEAD"), cancellable = true)
+	private void tiktok_handleVaultPanelScroll(double mouseX, double mouseY, double scrollX, double scrollY, CallbackInfoReturnable<Boolean> cir) {
+		if (!((Object) this instanceof InventoryScreen)) {
+			return;
+		}
+		if (GiftVaultPanelRenderer.handleMouseScroll(mouseX, mouseY, scrollY, this.leftPos, this.topPos, this.imageWidth)) {
+			cir.setReturnValue(true);
+		}
+	}
+
+	@Inject(method = "mouseDragged", at = @At("HEAD"), cancellable = true)
+	private void tiktok_handleVaultPanelDrag(MouseButtonEvent event, double dragX, double dragY, CallbackInfoReturnable<Boolean> cir) {
+		if (!((Object) this instanceof InventoryScreen)) {
+			return;
+		}
+		if (GiftVaultPanelRenderer.handleMouseDrag(event.y(), event.button(), this.topPos)) {
+			cir.setReturnValue(true);
+		}
+	}
+
+	@Inject(method = "mouseReleased", at = @At("HEAD"))
+	private void tiktok_handleVaultPanelRelease(MouseButtonEvent event, CallbackInfoReturnable<Boolean> cir) {
+		if ((Object) this instanceof InventoryScreen) {
+			GiftVaultPanelRenderer.handleMouseRelease();
 		}
 	}
 }

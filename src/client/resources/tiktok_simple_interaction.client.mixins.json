@@ -4,7 +4,8 @@
 	"compatibilityLevel": "JAVA_25",
 	"client": [
 		"InventoryScreenMixin",
-		"AbstractContainerScreenMixin"
+		"AbstractContainerScreenMixin",
+		"EffectsInInventoryMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

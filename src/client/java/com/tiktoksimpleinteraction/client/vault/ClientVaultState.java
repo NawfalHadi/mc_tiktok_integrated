@@ -1,6 +1,7 @@
 package com.tiktoksimpleinteraction.client.vault;
 
 import com.tiktoksimpleinteraction.client.gift.GiftTextureCache;
+import com.tiktoksimpleinteraction.client.ui.GiftVaultPanelRenderer;
 import com.tiktoksimpleinteraction.network.VaultSyncPayload;
 import com.tiktoksimpleinteraction.vault.GiftVaultEntry;
 
@@ -22,6 +23,9 @@ public final class ClientVaultState {
 		totalCoins = Math.max(0L, payload.totalCoins());
 		coinGoal = Math.max(1L, payload.coinGoal());
 		entries = List.copyOf(payload.entries());
+		if (entries.isEmpty()) {
+			GiftVaultPanelRenderer.resetScroll();
+		}
 
 		// Proactively ensure every gift icon in the vault is loaded/cached locally
 		for (GiftVaultEntry entry : entries) {
@@ -33,6 +37,7 @@ public final class ClientVaultState {
 		totalCoins = 0L;
 		coinGoal = 1000L;
 		entries = Collections.emptyList();
+		GiftVaultPanelRenderer.resetScroll();
 	}
 
 	public static long getTotalCoins() {
