@@ -5,9 +5,13 @@
 	"name": "TikTok Simple Interaction",
 	"description": "Simple TikTok Live interaction mod for Minecraft Fabric.",
 	"authors": [
-		"nawfal"
+		"NawfalHadi"
 	],
-	"contact": {},
+	"contact": {
+		"homepage": "https://github.com/NawfalHadi/mc_tiktok_integrated",
+		"sources": "https://github.com/NawfalHadi/mc_tiktok_integrated",
+		"issues": "https://github.com/NawfalHadi/mc_tiktok_integrated/issues"
+	},
 	"license": "CC0-1.0",
 	"icon": "assets/tiktok_simple_interaction/icon.png",
 	"environment": "*",
